@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Coffee Shop — Live Orders Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    .card-animate { transition: transform .12s ease, box-shadow .12s ease; }
+    .card-animate:hover { transform: translateY(-4px); box-shadow: 0 6px 18px rgba(0,0,0,0.08); }
+    .status-waiting { background: linear-gradient(90deg,#fff7ed,#fff); }
+    .status-progress { background: linear-gradient(90deg,#eef2ff,#fff); }
+    .status-ready { background: linear-gradient(90deg,#ecfdf5,#fff); }
+    .status-cancelled { background: linear-gradient(90deg,#fff1f2,#fff); text-decoration: line-through; }
+    .small { font-size: 0.78rem; }
+    .badge { font-size: 0.65rem; padding: 0.15rem 0.45rem; border-radius: 999px; }
+  </style>
+</head>
+<body class="bg-gray-50 text-slate-800">
+  <div class="max-w-7xl mx-auto p-4">
+    <header class="mb-4">
+      <h1 class="text-2xl font-semibold">☕ Coffee Shop — Live Orders Dashboard</h1>
+      <p class="text-sm text-slate-500">Manage live orders, statuses, revenue, alerts and get smart suggestions — single-file demo.</p>
+    </header>
+
+    <div class="grid md:grid-cols-3 gap-4 mb-4">
+      <div class="md:col-span-2 bg-white p-4 rounded-2xl shadow-sm flex items-center justify-between">
+        <div class="space-y-1">
+          <div class="text-sm text-slate-500">Auto-refresh</div>
+          <div class="flex gap-2 items-center">
+            <select id="refreshSelect" class="px-3 py-2 border rounded-md small">
+              <option value="0">Off</option>
+              <option value="5">5s</option>
+              <option value="10" selected>10s</option>
+              <option value="30">30s</option>
+              <option value="60">60s</option>
+            </select>
+            <button id="btnAddOrder" class="px-3 py-2 bg-amber-500 text-white rounded-md">+ Add Demo Order</button>
+            <button id="btnAdd5" class="px-3 py-2 bg-amber-100 text-amber-800 rounded-md">+5 Demo</button>
+            <label class="ml-4 small text-slate-500">Sim speed:</label>
+            <input id="simSpeed" type="range" min="0.25" max="2" step="0.25" value="1" class="w-36" />
+            <div id="simSpeedLabel" class="small text-slate-500">1×</div>
+          </div>
+        </div>
+        <div id="summaryBar" class="flex gap-4 items-center"></div>
+      </div>
+
+      <div class="bg-white p-4 rounded-2xl shadow-sm">
+        <div class="flex items-center justify-between">
+          <div>
+            <div class="text-sm text-slate-500">Smart Assistant</div>
+            <div id="assistantText" class="mt-1 font-medium">No suggestions yet.</div>
+          </div>
+          <div class="flex flex-col gap-2">
+            <button id="btnRunAssistant" class="px-3 py-2 bg-slate-100 rounded-md small">Run Now</button>
+            <button id="btnClearAll" class="px-3 py-2 bg-red-50 text-red-700 rounded-md small">Clear All Orders</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid md:grid-cols-4 gap-4">
+      <section class="md:col-span-3">
+        <div class="mb-2 flex items-center justify-between">
+          <h2 class="text-lg font-semibold">Orders</h2>
+          <div class="text-sm text-slate-500">Grid updates live — click action buttons on a card.</div>
+        </div>
+        <div id="ordersGrid" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+      </section>
+
+      <aside class="md:col-span-1">
+        <div class="bg-white p-4 rounded-2xl shadow-sm mb-4">
+          <h3 class="font-semibold">Alerts</h3>
+          <div id="alertsPanel" class="mt-3 space-y-2 small text-sm text-slate-700"></div>
+        </div>
+
+        <div class="bg-white p-4 rounded-2xl shadow-sm">
+          <h3 class="font-semibold">Activity Log</h3>
+          <div id="activityLog" class="mt-3 text-xs text-slate-500 max-h-64 overflow-auto"></div>
+        </div>
+      </aside>
+    </div>
+
+    <footer class="mt-6 text-center text-xs text-slate-400">Demo dashboard • Responsive • Single-file</footer>
+  </div>
+
+<script>
+(function(){
+  // --- Demo data ---
+  const DRINKS = [
+    {name:'Espresso', price:120}, {name:'Americano', price:150}, {name:'Latte', price:200}, {name:'Cappuccino', price:200}, {name:'Flat White', price:210}, {name:'Mocha', price:230}, {name:'Cold Brew', price:190}
+  ];
+  const PASTRIES = [
+    {name:'Croissant', price:90}, {name:'Almond Croissant', price:110}, {name:'Blueberry Muffin', price:80}, {name:'Banana Bread', price:70}, {name:'Bagel', price:50}
+  ];
+  const SNACKS = [ {name:'Brownie', price:70}, {name:'Cookie', price:40}, {name:'Sandwich', price:140} ];
+  const PAYMENT = ['Cash','Card','UPI','Online'];
+
+  // state
+  let orders = [];
+  let refreshHandle = null;
+  let lastAutoTick = Date.now();
+
+  // elements
+  const ordersGrid = document.getElementById('ordersGrid');
+  const alertsPanel = document.getElementById('alertsPanel');
+  const activityLog = document.getElementById('activityLog');
+  const assistantText = document.getElementById('assistantText');
+  const summaryBar = document.getElementById('summaryBar');
+  const refreshSelect = document.getElementById('refreshSelect');
+  const btnAddOrder = document.getElementById('btnAddOrder');
+  const btnAdd5 = document.getElementById('btnAdd5');
+  const btnRunAssistant = document.getElementById('btnRunAssistant');
+  const btnClearAll = document.getElementById('btnClearAll');
+  const simSpeed = document.getElementById('simSpeed');
+  const simSpeedLabel = document.getElementById('simSpeedLabel');
+
+  function ids(){ return Math.random().toString(36).slice(2,9); }
+  function now(){ return Date.now(); }
+  function fmtTime(ts){ return new Date(ts).toLocaleTimeString(); }
+  function priceFmt(v){ return '₹' + v.toFixed(0); }
+
+  function randomName(){
+    const first = ['Asha','Rahul','Priya','Vikram','Kavya','Arjun','Sonal','Manish','Isha','Raj'];
+    const last = ['K','Rao','Shah','Iyer','Das','Singh','Patel','Nair'];
+    return first[Math.floor(Math.random()*first.length)] + ' ' + last[Math.floor(Math.random()*last.length)];
+  }
+
+  function makeRandomOrder(){
+    const items = [];
+    const drinkCount = 1 + Math.floor(Math.random()*3);
+    for(let i=0;i<drinkCount;i++) items.push({...DRINKS[Math.floor(Math.random()*DRINKS.length)], qty:1});
+    if(Math.random() < 0.6) items.push({...PASTRIES[Math.floor(Math.random()*PASTRIES.length)], qty:1});
+    if(Math.random() < 0.4) items.push({...SNACKS[Math.floor(Math.random()*SNACKS.length)], qty:1});
+    if(Math.random() < 0.15){ const idx = Math.floor(Math.random()*items.length); items[idx].qty = 2 + Math.floor(Math.random()*5); }
+    const total = items.reduce((s,it)=> s + it.price * (it.qty||1),0);
+    return { id: ids(), customer: randomName(), items, status: 'waiting', payment: PAYMENT[Math.floor(Math.random()*PAYMENT.length)], ts: now(), total };
+  }
+
+  // add orders
+  function addOrder(o){ orders.push(o); logAction(`Added order ${o.id} (${o.customer})`); renderAll(); }
+  function addDemo(){ addOrder(makeRandomOrder()); }
+  function addDemoN(n){ for(let i=0;i<n;i++) addOrder(makeRandomOrder()); }
+
+  // actions
+  function startOrder(id){ const o = orders.find(x=>x.id===id); if(!o) return; o.status = 'in-progress'; logAction(`Started ${id}`); renderAll(); }
+  function markReady(id){ const o = orders.find(x=>x.id===id); if(!o) return; o.status = 'ready'; logAction(`Ready ${id}`); renderAll(); }
+  function cancelOrder(id){ const o = orders.find(x=>x.id===id); if(!o) return; o.status = 'cancelled'; logAction(`Cancelled ${id}`); renderAll(); }
+
+  // UI render
+  function renderAll(){ renderOrders(); renderSummary(); computeAlerts(); }
+
+  function escapeHtml(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+  function statusLabel(s){ if(s==='waiting') return 'Waiting'; if(s==='in-progress') return 'In Progress'; if(s==='ready') return 'Ready'; if(s==='cancelled') return 'Cancelled'; return s; }
+
+  function renderOrders(){ ordersGrid.innerHTML = '';
+    // newest first
+    orders.slice().reverse().forEach(order=>{
+      const ageMin = Math.floor((now()-order.ts)/60000);
+      let statusClass = 'status-waiting';
+      if(order.status === 'in-progress') statusClass = 'status-progress';
+      if(order.status === 'ready') statusClass = 'status-ready';
+      if(order.status === 'cancelled') statusClass = 'status-cancelled';
+
+      const card = document.createElement('div');
+      card.className = `bg-white p-4 rounded-2xl shadow-sm card-animate ${statusClass}`;
+      card.innerHTML = `
+        <div class="flex justify-between items-start">
+          <div>
+            <div class="flex items-center gap-2">
+              <div class="font-semibold">${escapeHtml(order.customer)}</div>
+              <div class="text-xs px-2 py-0.5 rounded-md bg-slate-100 small">${order.payment}</div>
+            </div>
+            <div class="text-xs text-slate-500 small">${fmtTime(order.ts)} • ${ageMin}m ago</div>
+          </div>
+          <div class="text-right">
+            <div class="text-sm font-medium">${priceFmt(order.total)}</div>
+            <div class="text-xs text-slate-500">#${order.id}</div>
+          </div>
+        </div>
+        <div class="mt-3 text-sm text-slate-700">
+          ${order.items.map(it=>`<div class="flex justify-between"><div>${it.qty}× ${escapeHtml(it.name)}</div><div class="text-slate-500">${priceFmt(it.price*(it.qty||1))}</div></div>`).join('')}
+        </div>
+        <div class="mt-3 flex items-center justify-between">
+          <div class="text-xs font-medium uppercase small">${statusLabel(order.status)}</div>
+          <div class="flex gap-2">
+            ${order.status !== 'ready' && order.status !== 'cancelled' ? `<button data-action="start" data-id="${order.id}" class="px-2 py-1 text-xs rounded-md bg-slate-100">Start</button>` : ''}
+            ${order.status === 'in-progress' ? `<button data-action="markReady" data-id="${order.id}" class="px-2 py-1 text-xs rounded-md bg-emerald-100">Mark Ready</button>` : ''}
+            ${order.status !== 'cancelled' && order.status !== 'ready' ? `<button data-action="cancel" data-id="${order.id}" class="px-2 py-1 text-xs rounded-md bg-red-100">Cancel</button>` : ''}
+          </div>
+        </div>
+      `;
+
+      // wire buttons
+      card.querySelectorAll('button').forEach(btn=> btn.addEventListener('click', onCardAction));
+      ordersGrid.appendChild(card);
+    });
+  }
+
+  function onCardAction(ev){ const id = ev.target.dataset.id; const action = ev.target.dataset.action; if(action==='start') startOrder(id); if(action==='markReady') markReady(id); if(action==='cancel') cancelOrder(id); }
+
+  function logAction(text){ const line = document.createElement('div'); line.textContent = `[${new Date().toLocaleTimeString()}] ${text}`; activityLog.prepend(line); while(activityLog.children.length > 200) activityLog.removeChild(activityLog.lastChild); }
+
+  function renderSummary(){ const total = orders.length; const ready = orders.filter(o=>o.status==='ready').length; const pending = orders.filter(o=> o.status==='waiting' || o.status==='in-progress').length; const revenue = orders.reduce((s,o)=> s + (o.status !== 'cancelled' ? o.total : 0),0);
+    summaryBar.innerHTML = `
+      <div class="px-4 py-2 rounded-lg bg-slate-100 text-sm">
+        <div class="text-xs text-slate-500">Total orders</div>
+        <div class="font-semibold text-lg">${total}</div>
+      </div>
+      <div class="px-4 py-2 rounded-lg bg-slate-100 text-sm">
+        <div class="text-xs text-slate-500">Ready / Pending</div>
+        <div class="font-semibold text-lg">${ready} / ${pending}</div>
+      </div>
+      <div class="px-4 py-2 rounded-lg bg-slate-100 text-sm">
+        <div class="text-xs text-slate-500">Revenue (today)</div>
+        <div class="font-semibold text-lg">${priceFmt(revenue)}</div>
+      </div>
+    `; }
+
+  // Alerts - long waiting (>10 min), group orders (total qty >=5), cancelled
+  function computeAlerts(){ alertsPanel.innerHTML = ''; const nowTs = now(); const longWait = orders.filter(o=> o.status!=='ready' && o.status!=='cancelled' && (nowTs - o.ts) > 10*60*1000 );
+    const groupOrders = orders.filter(o=> o.items.reduce((s,it)=> s + (it.qty||1),0) >= 5 );
+    const cancelled = orders.filter(o=> o.status==='cancelled');
+
+    if(longWait.length){ longWait.slice(0,5).forEach(o=> addAlert(`Long waiting: ${o.customer} (${o.id}) — ${(Math.floor((nowTs-o.ts)/60000))}m`)); }
+    if(groupOrders.length){ groupOrders.slice(0,5).forEach(o=> addAlert(`Large order: ${o.customer} (${o.id}) — ${o.items.reduce((s,it)=> s + (it.qty||1),0)} items`)); }
+    if(cancelled.length){ cancelled.slice(0,5).forEach(o=> addAlert(`Cancelled: ${o.customer} (${o.id})`)); }
+    if(!longWait.length && !groupOrders.length && !cancelled.length) addAlert('No alerts — all clear', 'ok');
+  }
+
+  function addAlert(text, type){ const d = document.createElement('div'); d.className = 'flex items-center gap-2 p-2 rounded-md'; d.textContent = text; if(type==='ok') d.classList.add('bg-emerald-50','text-emerald-700'); else d.classList.add('bg-amber-50','text-amber-700'); alertsPanel.appendChild(d); }
+
+  // Auto-refresh & simulation
+  function startAutoRefresh(){ stopAutoRefresh(); const secs = Number(refreshSelect.value); if(secs <= 0) return; refreshHandle = setInterval(autoTick, secs * 1000); }
+  function stopAutoRefresh(){ if(refreshHandle) { clearInterval(refreshHandle); refreshHandle = null; } }
+
+  // autoTick simulates progress: some waiting -> in-progress, some in-progress -> ready
+  function autoTick(){ const speed = Number(simSpeed.value); const nowTs = now(); // move a portion based on speed
+    const waiting = orders.filter(o=> o.status==='waiting');
+    const inprog = orders.filter(o=> o.status==='in-progress');
+    // promote some waiting to in-progress
+    const promoteCount = Math.max(0, Math.round(waiting.length * 0.3 * speed));
+    for(let i=0;i<promoteCount;i++){ const o = waiting[i]; if(o) { o.status = 'in-progress'; logAction(`Auto-started ${o.id}`); }}
+    // mark some in-progress ready
+    const readyCount = Math.max(0, Math.round(inprog.length * 0.4 * speed));
+    for(let i=0;i<readyCount;i++){ const o = inprog[i]; if(o) { o.status = 'ready'; logAction(`Auto-ready ${o.id}`); }}
+    renderAll(); }
+
+  // Smart assistant - simple heuristics
+  function runAssistant(){ // look for patterns
+    const pastryCount = orders.reduce((s,o)=> s + o.items.filter(it=> PASTRIES.some(p=> p.name===it.name)).reduce((a,b)=> a + (b.qty||1),0),0);
+    const croissantOrders = orders.reduce((s,o)=> s + o.items.filter(it=> it.name.toLowerCase().includes('croissant')).reduce((a,b)=> a + (b.qty||1),0),0);
+    const largePending = orders.filter(o=> o.status!=='ready' && o.status!=='cancelled' && o.items.reduce((s,it)=> s + (it.qty||1),0) >= 4 ).length;
+    const waitingLong = orders.filter(o=> o.status!=='ready' && o.status!=='cancelled' && (now() - o.ts) > 8*60*1000).length; // 8 min
+
+    const suggestions = [];
+    if(croissantOrders >= 4) suggestions.push(`Consider prepping more croissants — ${croissantOrders} ordered.`);
+    if(pastryCount >= 6) suggestions.push(`High pastry demand — ${pastryCount} pastries across orders.`);
+    if(largePending) suggestions.push(`Large group orders pending — ${largePending} orders need batching.`);
+    if(waitingLong) suggestions.push(`${waitingLong} orders have been waiting >8 minutes. Check staffing or workflow.`);
+    if(!suggestions.length) suggestions.push('No immediate improvements detected. Keep up the good work!');
+
+    assistantText.textContent = suggestions.join(' ');
+    logAction('Assistant run');
+  }
+
+  // helpers
+  function clearAll(){ orders = []; logAction('Cleared all orders'); renderAll(); }
+
+  // events
+  btnAddOrder.addEventListener('click', ()=> addDemo());
+  btnAdd5.addEventListener('click', ()=> addDemoN(5));
+  btnRunAssistant.addEventListener('click', runAssistant);
+  btnClearAll.addEventListener('click', ()=> { if(confirm('Clear all orders?')) clearAll(); });
+  refreshSelect.addEventListener('change', ()=> { startAutoRefresh(); logAction(`Auto-refresh set to ${refreshSelect.value}s`); });
+  simSpeed.addEventListener('input', ()=> { simSpeedLabel.textContent = simSpeed.value + '×'; });
+
+  // init - seed a few orders
+  addDemoN(6);
+  renderAll();
+  startAutoRefresh();
+
+  // safety: also update elapsed displays every 15s
+  setInterval(()=>{ renderAll(); }, 15000);
+
+  // expose for debugging (optional)
+  window._coffeeDashboard = { orders, addDemo, addDemoN, runAssistant, startAutoRefresh, stopAutoRefresh };
+
+})();
+</script>
+</body>
+</html>
